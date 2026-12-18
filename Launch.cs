@@ -7,7 +7,7 @@ using System.Text;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Migration Launcher (Unofficial) / Codex 迁移版启动器（非官方）")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 internal static class Launch
 {
@@ -111,6 +111,8 @@ internal static class Launch
         start.UseShellExecute = false;
         start.WorkingDirectory = cli ? home : app;
         var env = start.EnvironmentVariables;
+        // This signal belongs to the launcher only, never to Codex or its subprocesses.
+        env.Remove("CODEX_DOCTOR_START");
         if (portable) {
             // Recompute on every launch so the folder can move between drives.
             env["CODEX_HOME"] = PortableFolder(root, "CodexHome");
@@ -151,7 +153,12 @@ internal static class Launch
             if (!cli && args.Length != 0)
                 throw new ArgumentException(L.T("直接打开启动器可运行桌面版，添加 --cli 可运行命令行版。",
                     "Run the launcher without arguments for the desktop app, or use --cli for the command line."));
-            var start = Prepare(AppDomain.CurrentDomain.BaseDirectory, cli);
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            var start = Prepare(root, cli);
+            if (!cli && File.Exists(Path.Combine(root, "portable.flag"))) {
+                bool fromDoctor = Environment.GetEnvironmentVariable("CODEX_DOCTOR_START") == "1";
+                DoctorPrompt.Offer(null, root, true, fromDoctor);
+            }
             using (Process child = Process.Start(start)) {
                 if (child == null) throw new InvalidOperationException(L.T("无法启动 Codex。", "Could not start Codex."));
                 if (child.WaitForExit(5000) && child.ExitCode != 0)

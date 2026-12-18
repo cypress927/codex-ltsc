@@ -11,6 +11,7 @@ internal static class Package {
     internal const int Offset = 65536;
     internal const int HashPosition = Offset - 32;
     internal const string Launcher = "Start Codex.exe";
+    internal const string Doctor = "CodexDoctor.exe";
     internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     internal static readonly DateTimeOffset Stamp = new DateTimeOffset(2000,1,1,0,0,0,TimeSpan.Zero);
 
@@ -59,7 +60,7 @@ internal static class Package {
             throw new InvalidDataException(L.T("无法识别 Codex 版本。","Invalid Codex version."));
         string gui = ReadText(archive,"desktop.txt");
         if (gui != "ChatGPT.exe" && gui != "Codex.exe") throw new InvalidDataException(L.T("不支持的启动文件。","Unsupported desktop executable."));
-        foreach (var s in new[] { Launcher, "app/" + gui, "app/resources/codex.exe", "app/resources/app.asar",
+        foreach (var s in new[] { Launcher, Doctor, "app/" + gui, "app/resources/codex.exe", "app/resources/app.asar",
                                  "inventory/files.sha256" }) {
             var e = archive.GetEntry(s);
             if (e == null || e.Length <= 0) throw new InvalidDataException(L.T("迁移包缺少必要文件 ","Missing required file  ") + s);

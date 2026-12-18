@@ -6,7 +6,8 @@ try {
     $flags = @('/nologo','/codepage:65001','/target:exe','/platform:x64','/warnaserror+',
         '/main:Smoke','/out:out\Smoke.exe','/define:EXPORTER','/r:System.Windows.Forms.dll',
         '/r:System.Drawing.dll','/r:System.IO.Compression.dll','/r:System.Xml.Linq.dll',
-        '/r:System.Web.Extensions.dll','/resource:out\Launch.exe,Launch','/resource:out\Setup.exe,Setup')
+        '/r:System.Web.Extensions.dll','/resource:out\Launch.exe,Launch','/resource:out\Setup.exe,Setup',
+        '/resource:out\CodexDoctor.exe,Doctor')
     & $compiler @flags L.cs Window.cs Collector.cs Discovery.cs Export.cs Package.cs Smoke.cs
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
     & .\out\Smoke.exe

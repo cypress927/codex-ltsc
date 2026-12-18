@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Win32 Setup / Codex 迁移安装")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 internal sealed class Installer : Window {
     const string ShortcutTag = "Codex LTSC Migration";
@@ -111,6 +111,7 @@ internal sealed class Installer : Window {
                 throw new IOException(L.T("请输入完整的安装路径。","Enter a full installation path."));
             string root = await Task.Run(() => Install(path,false,useDefault,Report));
             Shortcut(root);
+            DoctorPrompt.Offer(this, root, false);
             Process.Start(new ProcessStartInfo(Path.Combine(root,Package.Launcher)) {
                 WorkingDirectory = root, UseShellExecute = false
             });

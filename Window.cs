@@ -126,7 +126,7 @@ internal sealed class ExportWindow : Window {
             Text = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
         Controls.Add(folder);
         choose = Btn(468,320,97,34,false);
-        footer = Caption(29,362,540,28,9,false);
+        footer = Caption(29,360,540,39,9,false);
         scan = Btn(31,458,124,40,false);
         create = Btn(348,458,217,40,true);
         choose.Click += delegate {
@@ -172,7 +172,8 @@ internal sealed class ExportWindow : Window {
         saveLabel.Text = folderMode ? L.T("在此位置新建便携文件夹","Create a portable folder in") :
                                       L.T("安装包保存位置","Save the installer in");
         choose.Text = L.T("浏览…","Browse…");
-        footer.Text = folderMode
+        footer.ForeColor = saved == null ? Muted : Teal;
+        footer.Text = saved != null ? Export.DoctorHint() : folderMode
             ? L.T("不导入原账号。首次启动会创建 Data，登录后请勿分享此文件夹。",
                   "Starts with a new Data folder. Keep it private after signing in.")
             : L.T("只导出程序和组件，不含账号、聊天记录、项目或个人设置。",

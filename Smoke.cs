@@ -4,22 +4,141 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Security.Cryptography;
 using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 
 internal static class Smoke {
+    const string Canary = "private-doctor-fixture-72914";
     static void Check(bool ok, string name) {
         if (!ok) throw new Exception("FAIL " + name);
         Console.WriteLine("OK  " + name);
     }
     static int Run(string program,string args) {
+        string output;
+        return Run(program,args,out output);
+    }
+    static int Run(string program,string args,out string output) {
         var info = new ProcessStartInfo(program,args) {
-            UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true
+            UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true,
+            StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8
         };
+        bool doctor = Path.GetFileName(program)==Package.Doctor;
+        if (doctor) {
+            info.EnvironmentVariables["OPENAI_API_KEY"] = Canary;
+            info.EnvironmentVariables["CODEX_HOME"] = Path.Combine(Path.GetDirectoryName(program),Canary);
+        }
         using (var p = Process.Start(info)) {
-            if (!p.WaitForExit(60000)) throw new TimeoutException(args);
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(60000)) {
+                p.Kill();
+                throw new TimeoutException("Test process timed out");
+            }
+            if (!Task.WaitAll(new Task[] { stdout, stderr },5000))
+                throw new TimeoutException("Test process streams did not close");
+            output = stdout.Result;
+            if (doctor) {
+                string text = (output+stderr.Result).Replace('/','\\');
+                string parent = Path.GetDirectoryName(Path.GetDirectoryName(program));
+                if (text.Contains(Canary) || text.IndexOf(parent,StringComparison.OrdinalIgnoreCase)>=0)
+                    throw new InvalidDataException("Diagnostics disclosed private test data");
+            }
             return p.ExitCode;
+        }
+    }
+    static string Offline(string folder,string args) {
+        string output;
+        int exit = Run(Path.Combine(folder,Package.Doctor),args,out output);
+        // The fake desktop EXE is deliberately invalid. No probe should run past layout.
+        Check(exit==1 && output.Contains("[SKIP] checks.stopped") &&
+              !output.Contains("[MANUAL]") && !output.Contains(" core.") &&
+              !output.Contains(" startup.") && !output.Contains(" extra.") &&
+              !output.Contains(" ext.") && !output.Contains(" tools.") &&
+              !output.Contains(" live.") && !Directory.Exists(Path.Combine(folder,"Data")) &&
+              !Directory.Exists(Path.Combine(folder,Canary)), "offline doctor stops before execution or profile creation");
+        return output;
+    }
+    static void DoctorBundle(string folder,string root,bool portable) {
+        string exe = Path.Combine(folder,Package.Doctor);
+        var rows = File.ReadAllLines(Path.Combine(folder,@"inventory\files.sha256"));
+        using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream("Doctor"))
+        using (var sha = SHA256.Create()) {
+            string digest = Package.Hex(sha.ComputeHash(embedded));
+            Check(Package.Hex(sha.ComputeHash(File.ReadAllBytes(exe)))==digest &&
+                  rows.Count(row => row==digest+"  "+Package.Doctor)==1,
+                  (portable?"portable":"installer")+" ships the inventoried doctor executable");
+        }
+        string report = Path.Combine(root,portable?"便携 报告.txt":"安装 报告.txt");
+        string mode = portable?"--zh --check --full --offline":"--en --check --core --offline";
+        string save = " --report \""+report+"\"";
+        string result = Offline(folder,mode+save);
+        Check(result.Contains("[PASS] bundle.sha256") && result.Contains("[FAIL] bundle.layout") &&
+              result.Contains("offline") && result==File.ReadAllText(report,Encoding.UTF8),
+              "doctor verifies clean startup files, rejects synthetic PE and saves the same safe report");
+        Check(portable
+            ? result.Contains("全面检测") && result.Contains("核心异常") && result.Contains("自动通过 1 项")
+            : result.Contains("Core check") && result.Contains("Core failed") && result.Contains("1 passed"),
+            portable?"Chinese full offline summary":"English core offline summary");
+        if (portable) return;
+        byte[] before = File.ReadAllBytes(report);
+        Check(Run(exe,"--zh --check --full --offline"+save)==2 && before.SequenceEqual(File.ReadAllBytes(report)),
+              "doctor refuses to overwrite an existing report");
+        Check(Run(exe,"--check --core --full --offline")==2,"doctor rejects conflicting check modes");
+
+        string core = Path.Combine(folder,@"app\resources\app.asar");
+        byte[] original = File.ReadAllBytes(core);
+        File.WriteAllText(core,Canary);
+        try {
+            string damaged = Offline(folder,mode);
+            Check(damaged.Contains("[FAIL] bundle.sha256") && !damaged.Contains("bundle.layout"),
+                  "doctor detects damaged startup files before checking PE layout");
+        } finally { File.WriteAllBytes(core,original); }
+
+        // A matching digest for an existing sibling ensures a missing file cannot mask traversal.
+        string inventory = Path.Combine(folder,@"inventory\files.sha256");
+        byte[] clean = File.ReadAllBytes(inventory);
+        string sibling = Path.Combine(root,Canary);
+        File.WriteAllText(sibling,Canary);
+        using (var sha = SHA256.Create()) {
+            string digest = Package.Hex(sha.ComputeHash(File.ReadAllBytes(sibling)));
+            File.AppendAllText(inventory,digest+"  app/../../"+Canary+"\n",Package.Utf8);
+        }
+        try {
+            string invalid = Offline(folder,mode);
+            Check(invalid.Contains("[FAIL] bundle.sha256") && !invalid.Contains("bundle.layout") &&
+                  File.ReadAllText(sibling)==Canary,"doctor rejects an inventory path escaping the bundle");
+        } finally { File.WriteAllBytes(inventory,clean); }
+    }
+    // Exercise the opt-in form with synthetic loopback requests. No installed browser,
+    // account, proxy or external server participates in this test.
+    static string LocalGet(string url) {
+        var request = (HttpWebRequest)WebRequest.Create(url);
+        request.Proxy = null;
+        request.Timeout = request.ReadWriteTimeout = 5000;
+        request.AllowAutoRedirect = false;
+        using (var response = request.GetResponse())
+        using (var reader = new StreamReader(response.GetResponseStream(),Encoding.UTF8)) return reader.ReadToEnd();
+    }
+    static void BrowserForm() {
+        var doctor=Assembly.Load(File.ReadAllBytes(Path.GetFullPath(@"out\CodexDoctor.exe")));
+        var type=doctor.GetType("BrowserCheck",true);
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        using(var form=(IDisposable)Activator.CreateInstance(type,true)) {
+            string url=(string)type.GetField("Url",flags).GetValue(form);
+            Check(url.StartsWith("http://127.0.0.1:",StringComparison.Ordinal),"test form only uses loopback");
+            var match=Regex.Match(LocalGet(url),@"<b>([0-9A-F]{6})</b>");
+            Check(match.Success,"browser challenge uses a six-character code");
+            var done=type.GetField("Complete",flags);
+            string wrong=LocalGet(url+"?answer=wrong");
+            Check(!(bool)done.GetValue(form) && wrong.Contains("<form"),"incorrect browser code is rejected");
+            string success=LocalGet(url+"?answer="+match.Groups[1].Value);
+            Check(!success.Contains("<form") && System.Threading.SpinWait.SpinUntil(
+                ()=>(bool)done.GetValue(form),2000),"correct browser code completes challenge");
         }
     }
     static void FakeApp(string root) {
@@ -54,6 +173,7 @@ internal static class Smoke {
                 if (Package.Hex(hash.ComputeHash(stream))!=row.Substring(0,64)) throw new InvalidDataException(row);
         }
         Check(rows.Any(row => row.EndsWith("  portable.flag")),"portable file checksums");
+        DoctorBundle(folder,root,true);
         string second = Export.Make(source,parent,delegate {},true);
         Check(second != folder && Directory.Exists(folder) && Directory.Exists(second),"portable collision");
         // Prepare() builds launch settings without running a fake executable.
@@ -99,6 +219,7 @@ internal static class Smoke {
               Directory.GetFileSystemEntries(occupied).Length==1,"no overwrite in an occupied folder");
     }
     static void Test(string root) {
+        BrowserForm();
         FakeApp(root);
         var source = new SourceInfo { AppRoot=root, AppVersion="1.2.3.4", GuiExe="Codex.exe", MinimumBuild=17763 };
         L.Chinese = false;
@@ -116,6 +237,7 @@ internal static class Smoke {
         Check(!File.Exists(Path.Combine(target,"unlisted.txt")) && !Directory.Exists(Path.Combine(target,"runtime")),
               "no extra files or runtime");
         Check(Run(first,extract)!=0,"reject occupied destination");
+        DoctorBundle(target,root,false);
         using (var stream = new FileStream(second,FileMode.Open,FileAccess.ReadWrite)) {
             stream.Position = Package.Offset + 200;
             int b = stream.ReadByte();

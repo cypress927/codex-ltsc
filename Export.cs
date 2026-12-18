@@ -9,9 +9,13 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex LTSC Migration / Codex 迁移工具")]
 [assembly: AssemblyDescription("Unofficial migration utility for Windows x64 / 非官方迁移工具")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 internal static class Export {
+    internal static string DoctorHint() {
+        return L.T("在目标电脑打开 CodexDoctor.exe，选择核心检测验证桌面端启动。\r\n登录 Codex 后，全面检测还包括电脑操作（Computer Use）实测。",
+                   "On the target PC, use Core in CodexDoctor.exe to test startup.\r\nAfter sign-in, Full also includes live Computer Use checks.");
+    }
     static byte[] Resource(string name) {
         using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
         using (var data = new MemoryStream()) {
@@ -47,6 +51,8 @@ internal static class Export {
         return "Codex " + (portable ? "便携版 " : "迁移版 ") + s.AppVersion + "  ·  Windows x64\r\n\r\n" +
             zh + "\r\n" +
             "双击 Start Codex.exe 打开桌面端，Codex CLI.cmd 可打开命令行。\r\n" +
+            "在目标电脑打开同目录的 CodexDoctor.exe，选择核心检测以启动 Codex 桌面端并验证启动情况。\r\n" +
+            "登录 Codex 后，全面检测还包括电脑操作（Computer Use）实测。检查需手动开始。\r\n\r\n" +
             "原始桌面程序为 app\\" + s.GuiExe + "，后端为 app\\resources\\codex.exe。\r\n" +
             "工具组件版本为 " + (s.RuntimeVersion ?? "未随包提供") + "。\r\n" +
             "本工具未迁移原电脑的账户、凭据、聊天记录或项目。首次使用需要联网登录。\r\n\r\n" +
@@ -57,6 +63,9 @@ internal static class Export {
             "Codex " + s.AppVersion + "  ·  Windows x64  ·  Unofficial migration copy\r\n\r\n" +
             en + "\r\n" +
             "Double-click Start Codex.exe for the desktop app or Codex CLI.cmd for the CLI.\r\n" +
+            "On the target PC, open CodexDoctor.exe in this folder. Choose Core to launch the Codex desktop app\r\n" +
+            "and verify startup. After you sign in to Codex, Full also includes live Computer Use checks.\r\n" +
+            "Checks start only when selected.\r\n\r\n" +
             "The desktop program is app\\" + s.GuiExe + " and the backend is app\\resources\\codex.exe.\r\n" +
             "Optional runtime package  " + (s.RuntimeVersion ?? "not included") + "\r\n" +
             "No accounts, credentials, conversations or projects are included. Sign in online on this PC.\r\n" +
@@ -71,6 +80,7 @@ internal static class Export {
         var inv = new StringBuilder();
         Collector.Write(s,create,inv,report);
         Add(create,Package.Launcher,Resource("Launch"),inv);
+        Add(create,Package.Doctor,Resource("Doctor"),inv);
         Add(create,"desktop.txt",Package.Utf8.GetBytes(s.GuiExe),inv);
         Add(create,"version.txt",Package.Utf8.GetBytes(s.AppVersion),inv);
         if (portable) Add(create,"portable.flag",Package.Utf8.GetBytes("Codex Portable\r\n"),inv);
@@ -182,6 +192,7 @@ internal static class Export {
             string path = Make(source,args[1],(n,m) => {
                 if (n/50 > last) { last = n/50; Console.WriteLine("{0}% {1}",n/10,m); }
             },portable);
+            Console.WriteLine(DoctorHint().Replace("\r\n"," "));
             Console.WriteLine(path);
             return 0;
         } catch (Exception e) {

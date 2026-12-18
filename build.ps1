@@ -38,18 +38,23 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'out')) | Out-Null
     New-MigrationIcon
-    Build-MigrationExe 'Launch' @('Launch.cs')
+    Build-MigrationExe 'CodexDoctor' @('Doctor.cs','DoctorProcess.cs','DoctorWindow.cs','DoctorLive.cs',
+        'DoctorCore.cs','DoctorStartup.cs','DoctorExtensions.cs','DoctorTools.cs','/r:System.Web.Extensions.dll')
+    Build-MigrationExe 'Launch' @('Launch.cs','DoctorPrompt.cs')
     $shared = @('Window.cs','Package.cs','/r:System.IO.Compression.dll')
-    Build-MigrationExe 'Setup' ($shared + @('Installer.cs','/r:Microsoft.CSharp.dll'))
+    Build-MigrationExe 'Setup' ($shared + @('Installer.cs','DoctorPrompt.cs','/r:Microsoft.CSharp.dll'))
     if ((Get-Item -LiteralPath 'out\Setup.exe').Length -ge 65504) { throw 'Installer header too large' }
     Build-MigrationExe 'CodexMigration' ($shared + @(
         'Collector.cs','Discovery.cs','Export.cs','/define:EXPORTER',
         '/r:System.Xml.Linq.dll','/r:System.Web.Extensions.dll',
-        '/resource:out\Launch.exe,Launch','/resource:out\Setup.exe,Setup'
+        '/resource:out\Launch.exe,Launch','/resource:out\Setup.exe,Setup','/resource:out\CodexDoctor.exe,Doctor'
     ))
-    $digest = (Get-FileHash -LiteralPath 'out\CodexMigration.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  CodexMigration.exe" | Set-Content -LiteralPath 'out\SHA256SUMS.txt' -Encoding ASCII
-    Get-Item -LiteralPath 'out\CodexMigration.exe','out\SHA256SUMS.txt' | Select-Object FullName,Length
+    $sums = foreach ($name in 'CodexMigration.exe','CodexDoctor.exe') {
+        $digest = (Get-FileHash -LiteralPath "out\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$digest  $name"
+    }
+    $sums | Set-Content -LiteralPath 'out\SHA256SUMS.txt' -Encoding ASCII
+    Get-Item -LiteralPath 'out\CodexMigration.exe','out\CodexDoctor.exe','out\SHA256SUMS.txt' | Select-Object FullName,Length
 } finally {
     Pop-Location
 }
