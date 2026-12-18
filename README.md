@@ -46,6 +46,8 @@ Accept the prompt after setup or on first portable launch, or double-click **Cod
 
 **Run only on a trusted export.** Both buttons run Codex normally. The app may go online and use its profile. The inventory detects copy damage and cannot authenticate a malicious replacement. Quit the migrated copy first to test a cold start. A responsive window cannot establish correct rendering or long-term stability. Choose **No** for a blank screen, crash or error. Doctor leaves Codex open.
 
+On a Windows 11 test PC, Codex 26.1215.2850.0 installed in a custom folder reached the sign-in screen. It also attempted to download tools to its user cache and reported updater errors related to missing package identity. Doctor tests components from the export inventory. The desktop may use a different cached version and consume additional bandwidth on first launch.
+
 ### Live checks after sign-in
 
 1. Finish **Full check**. Sign in yourself in the migrated app, then choose **Live checks** in Doctor. Never enter credentials in Doctor. Sending instructions to Codex may use your model allowance.
@@ -83,7 +85,7 @@ Store updates and shell integrations may be unavailable. [OpenAI's Windows sandb
 
 Use `--portable` for a folder with its own profile. The legacy `--extract` option requires a nonexistent path and retains the installed profile behavior.
 
-Pass `--en` or `--zh` first to choose a language. Doctor exits with 0 when no executed automated check failed, 1 for failures or incomplete execution, and 2 for usage or report errors. Review skipped, optional and manual items in the report.
+Pass `--en` or `--zh` first to choose a language. Doctor exits with 0 when no executed automated check failed, 1 for failures or incomplete execution, and 2 for usage or report errors. Review skipped, optional and manual items in the report. Share the file from `--report` after reviewing it. The desktop app can print separate logs containing local paths to the terminal.
 
 ```powershell
 $p = Start-Process .\CodexDoctor.exe -ArgumentList '--en --check --full --offline --report "result.txt"' -PassThru
