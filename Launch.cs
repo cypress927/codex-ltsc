@@ -1,0 +1,123 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Codex Migration Launcher (Unofficial) / Codex 迁移版启动器（非官方）")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+internal static class Launch
+{
+    private static string RequireFile(string folder, string name)
+    {
+        string file = Path.Combine(folder, name);
+        if (!File.Exists(file) || new FileInfo(file).Length == 0)
+            throw new FileNotFoundException(L.T("以下文件缺失或为空，请重新解压迁移包。",
+                "A file is missing or empty. Extract the migration package again.") + "\r\n" + file);
+        return file;
+    }
+
+    private static string Desktop(string root, string app, string resources)
+    {
+        string name = File.ReadAllText(RequireFile(root, "desktop.txt"), Encoding.UTF8).Trim();
+        bool owl = String.Equals(name, "ChatGPT.exe", StringComparison.OrdinalIgnoreCase);
+        if (!owl && !String.Equals(name, "Codex.exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(L.T("迁移包的桌面程序名称无效，请重新导出。",
+                "The desktop executable name is invalid. Export a new migration package."));
+
+        string gui = RequireFile(app, owl ? "ChatGPT.exe" : "Codex.exe");
+        // On the dual-executable builds Codex.exe is only a package activation stub.
+        if (!owl && (File.Exists(Path.Combine(app, "ChatGPT.exe")) || new FileInfo(gui).Length < 65536))
+            throw new InvalidDataException(L.T("检测到应用商店启动别名，无法直接运行。请重新导出迁移包。",
+                "The Microsoft Store alias cannot launch this copy. Export a new migration package."));
+        RequireFile(resources, "app.asar");
+        if (owl) RequireFile(resources, "webview.asar");
+        return gui;
+    }
+
+    private static void AddTools(ProcessStartInfo start, string root, string resources, string home)
+    {
+        var env = start.EnvironmentVariables;
+        var paths = new List<string>();
+        if (!resources.Contains(";")) paths.Add(resources);
+        string deps = Path.Combine(root, @"runtime\dependencies");
+        if (!Directory.Exists(deps) && !String.IsNullOrEmpty(home))
+            deps = Path.Combine(home, @".cache\codex-runtimes\codex-primary-runtime\dependencies");
+        if (Directory.Exists(deps)) {
+            string pwsh = Path.Combine(deps, @"native\powershell\pwsh.exe");
+            if (File.Exists(pwsh)) env["CODEX_POWERSHELL_PATH"] = pwsh;
+            string[] dirs = {
+                @"native\git\cmd", @"native\powershell", @"node\bin", "python", @"python\Scripts",
+                @"bin\fallback", @"native\poppler\Library\bin", @"native\tectonic",
+                @"native\libheif\libheif\bin", @"native\jxrlib\jxrlib\bin"
+            };
+            // A semicolon in the install path would add unintended PATH entries.
+            if (!deps.Contains(";")) {
+                foreach (string sub in dirs) {
+                    string dir = Path.Combine(deps, sub);
+                    if (Directory.Exists(dir)) paths.Add(dir);
+                }
+            }
+        }
+        if (!String.IsNullOrEmpty(env["PATH"])) paths.Add(env["PATH"]);
+        env["PATH"] = String.Join(";", paths);
+    }
+
+    private static ProcessStartInfo Prepare(string root, bool cli)
+    {
+        string app = Path.Combine(root, "app");
+        string resources = Path.Combine(app, "resources");
+        string backend = RequireFile(resources, "codex.exe");
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var start = new ProcessStartInfo(cli ? backend : Desktop(root, app, resources));
+        start.UseShellExecute = false;
+        start.WorkingDirectory = cli ? home : app;
+        AddTools(start, root, resources, home);
+        if (!cli) {
+            var env = start.EnvironmentVariables;
+            // Let the desktop resolve its own backend even when started from another installation.
+            env.Remove("CODEX_CLI_PATH");
+            env.Remove("ELECTRON_RUN_AS_NODE");
+            string data = env["CODEX_ELECTRON_USER_DATA_PATH"];
+            if (String.IsNullOrWhiteSpace(data)) {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (String.IsNullOrEmpty(local))
+                    throw new DirectoryNotFoundException(L.T("无法找到当前用户的本地应用数据目录。",
+                        "Could not locate the current user's local app data folder."));
+                data = Path.Combine(local, @"CodexWin32\DesktopData");
+            }
+            data = Path.GetFullPath(data);
+            Directory.CreateDirectory(data);
+            env["CODEX_ELECTRON_USER_DATA_PATH"] = data;
+            start.Arguments = "--user-data-dir=\"" + data.TrimEnd('\\') + "\"";
+        }
+        return start;
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try {
+            bool cli = args.Length == 1 && args[0] == "--cli";
+            if (!cli && args.Length != 0)
+                throw new ArgumentException(L.T("直接打开启动器可运行桌面版，添加 --cli 可运行命令行版。",
+                    "Run the launcher without arguments for the desktop app, or use --cli for the command line."));
+            var start = Prepare(AppDomain.CurrentDomain.BaseDirectory, cli);
+            using (Process child = Process.Start(start)) {
+                if (child == null) throw new InvalidOperationException(L.T("无法启动 Codex。", "Could not start Codex."));
+                if (child.WaitForExit(5000) && child.ExitCode != 0)
+                    throw new InvalidOperationException(String.Format(
+                        L.T("{0} 启动后退出，错误码 0x{1:X8}。\r\n请检查迁移包是否完整，以及系统是否支持此版本。",
+                            "{0} exited during startup with code 0x{1:X8}.\r\nCheck that the package is complete and that your Windows version supports this build."),
+                        Path.GetFileName(start.FileName), child.ExitCode));
+            }
+            return 0;
+        } catch (Exception error) {
+            MessageBox.Show(error.Message, L.T("Codex 启动失败", "Codex failed to start"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+}
