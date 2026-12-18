@@ -88,37 +88,62 @@ internal sealed class ExportWindow : Window {
     Label app, tools, notice, saveLabel, footer;
     TextBox folder;
     Button choose, scan, create;
+    RadioButton installer, portable;
     string saved;
     bool failed;
 
-    internal ExportWindow() : base(476) {
-        var pane = new Panel { Bounds = new Rectangle(30,119,535,112), BackColor = Color.FromArgb(239,246,245) };
+    RadioButton Mode(int x) {
+        var option = new RadioButton { Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat,
+            Bounds = new Rectangle(x,229,262,42), TextAlign = ContentAlignment.MiddleCenter,
+            Cursor = Cursors.Hand, Font = new Font(Font.FontFamily,10,FontStyle.Bold),
+            BackColor = Color.White, ForeColor = Muted };
+        option.FlatAppearance.BorderColor = Color.FromArgb(185,210,208);
+        option.FlatAppearance.CheckedBackColor = Color.FromArgb(218,242,236);
+        option.FlatAppearance.MouseOverBackColor = Color.FromArgb(230,245,242);
+        option.CheckedChanged += delegate {
+            option.FlatAppearance.BorderColor = option.Checked ? Teal : Color.FromArgb(185,210,208);
+            option.ForeColor = option.Checked ? Teal : Muted;
+            if (option.Checked) ResetResult();
+        };
+        Controls.Add(option);
+        return option;
+    }
+    void ResetResult() {
+        saved = null; bar.Value = 0; percent.Text = "";
+        Translate();
+    }
+    internal ExportWindow() : base(520) {
+        var pane = new Panel { Bounds = new Rectangle(30,104,535,108), BackColor = Color.FromArgb(239,246,245) };
         Controls.Add(pane);
         app = Caption(15,13,505,26,11,true);
         tools = Caption(15,47,505,25,9.5f,false);
         notice = Caption(15,77,505,26,9,false);
         pane.Controls.AddRange(new Control[] { app,tools,notice });
-        saveLabel = Caption(29,250,537,25,10,true);
-        folder = new TextBox { Bounds = new Rectangle(31,282,427,32),
+        installer = Mode(31);
+        portable = Mode(302);
+        saveLabel = Caption(29,292,537,25,10,true);
+        folder = new TextBox { Bounds = new Rectangle(31,324,427,32),
             Text = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
         Controls.Add(folder);
-        choose = Btn(468,278,97,34,false);
-        footer = Caption(29,319,540,27,9,false);
-        scan = Btn(31,414,124,40,false);
-        create = Btn(348,414,217,40,true);
+        choose = Btn(468,320,97,34,false);
+        footer = Caption(29,362,540,28,9,false);
+        scan = Btn(31,458,124,40,false);
+        create = Btn(348,458,217,40,true);
         choose.Click += delegate {
             using (var picker = new FolderBrowserDialog {
-                Description = L.T("选择迁移包保存位置","Select a destination for the package"),
+                Description = saveLabel.Text,
                 SelectedPath = folder.Text }) {
                 if (picker.ShowDialog(this) == DialogResult.OK) folder.Text = picker.SelectedPath;
             }
         };
         folder.TextChanged += delegate {
-            if (saved != null) { saved = null; bar.Value = 0; percent.Text = ""; Translate(); }
+            if (saved != null) ResetResult();
         };
         scan.Click += delegate { Detect(); };
         create.Click += delegate { RunExport(); };
         Shown += delegate { Detect(); };
+        installer.Checked = true;
+        Running(false);
         Translate();
         ResumeLayout(true);
     }
@@ -126,8 +151,14 @@ internal sealed class ExportWindow : Window {
         base.Translate();
         Text = L.T("Codex 迁移工具  ·  非官方","Codex LTSC Migration  ·  Unofficial");
         heading.Text = L.T("迁移 Codex","Transfer Codex");
-        intro.Text = L.T("在这台电脑生成一个独立安装包，再把它复制到旧电脑上双击运行。",
-            "Create one installer on this PC. Copy it to the older PC and double-click it to run.");
+        bool folderMode = portable.Checked;
+        installer.Text = L.T("安装包  ·  EXE","Installer  ·  EXE");
+        portable.Text = L.T("便携文件夹  ·  免安装","Portable folder");
+        intro.Text = folderMode
+            ? L.T("复制整个文件夹到旧电脑，双击 Start Codex.exe 即可运行。",
+                  "Copy the entire folder to the older PC and run Start Codex.exe.")
+            : L.T("将安装包复制到旧电脑，打开后可选择安装目录。",
+                  "Copy the installer to the older PC and choose where to install Codex.");
         app.Text = source != null ? "Codex   " + source.AppVersion + "    /    x64" :
             (failed ? L.T("未检测到可用的 Codex","No supported Codex installation") : L.T("正在检查本机安装…","Checking installed packages…"));
         tools.Text = source == null ? L.T("请使用安装了 Codex 的 Windows 账户。","Use the Windows account that installed Codex.") :
@@ -138,12 +169,18 @@ internal sealed class ExportWindow : Window {
         notice.Text = warning ? String.Format(L.T("源包要求 {0}，高于 LTSC 2019 的 17763。运行效果需实测。",
             "MSIX minimum {0} exceeds LTSC 2019 (17763). Test on the target."),source.MinimumBuild) :
             L.T("目标系统   Windows 10 LTSC 2019 x64","Target   Windows 10 LTSC 2019 x64");
-        saveLabel.Text = L.T("迁移包保存位置","Save the installer in");
+        saveLabel.Text = folderMode ? L.T("在此位置新建便携文件夹","Create a portable folder in") :
+                                      L.T("安装包保存位置","Save the installer in");
         choose.Text = L.T("浏览…","Browse…");
-        footer.Text = L.T("只导出程序和组件，不含账号、聊天记录、项目或个人设置。",
-            "Accounts, chats, projects and personal settings stay on this PC.");
+        footer.Text = folderMode
+            ? L.T("不导入原账号。首次启动会创建 Data，登录后请勿分享此文件夹。",
+                  "Starts with a new Data folder. Keep it private after signing in.")
+            : L.T("只导出程序和组件，不含账号、聊天记录、项目或个人设置。",
+                  "Accounts, chats, projects and personal settings stay on this PC.");
         scan.Text = L.T("重新检测","Rescan");
-        create.Text = saved == null ? L.T("生成迁移包","Create installer") : L.T("打开所在文件夹","Show in folder");
+        create.Text = saved == null
+            ? (folderMode ? L.T("生成便携版","Create portable folder") : L.T("生成安装包","Create installer"))
+            : (folderMode ? L.T("打开便携文件夹","Open portable folder") : L.T("打开所在文件夹","Show in folder"));
         create.Enabled = source != null;
         status.ForeColor = saved != null ? Teal : Muted;
         status.Text = saved != null ? L.T("已生成  ","Saved  ") + Path.GetFileName(saved) :
@@ -152,7 +189,7 @@ internal sealed class ExportWindow : Window {
     void LockUI(bool value) {
         Running(value);
         create.Visible = !value;
-        scan.Enabled = choose.Enabled = folder.Enabled = !value;
+        scan.Enabled = choose.Enabled = folder.Enabled = installer.Enabled = portable.Enabled = !value;
         cancel.Visible = value && source != null;
         Translate();
     }
@@ -166,9 +203,10 @@ internal sealed class ExportWindow : Window {
     }
     async void RunExport() {
         if (busy || source == null) return;
-        if (saved != null && File.Exists(saved)) {
+        bool folderMode = portable.Checked;
+        if (saved != null && (folderMode ? Directory.Exists(saved) : File.Exists(saved))) {
             try { Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
-                                "/select,\"" + saved + "\""); }
+                                (folderMode ? "\"" : "/select,\"") + saved + "\""); }
             catch (Exception) { MessageBox.Show(this,saved,Text); }
             return;
         }
@@ -176,7 +214,7 @@ internal sealed class ExportWindow : Window {
         string dir = folder.Text.Trim().Trim('"');
         LockUI(true);
         try {
-            saved = await Task.Run(() => Export.Make(source,dir,Report));
+            saved = await Task.Run(() => Export.Make(source,dir,Report,folderMode));
         } catch (OperationCanceledException) {}
         catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error); }
         finally {

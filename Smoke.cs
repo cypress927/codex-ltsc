@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Reflection;
 using System.Xml.Linq;
 
 internal static class Smoke {
@@ -40,6 +41,63 @@ internal static class Smoke {
         map.Save(Path.Combine(root,"AppxBlockMap.xml"));
         File.WriteAllText(Path.Combine(root,"unlisted.txt"),"must stay here");
     }
+    static void Portable(SourceInfo source, string root) {
+        string parent = Path.Combine(root,"便携 导出");
+        string folder = Export.Make(source,parent,delegate {},true);
+        Check(Path.GetDirectoryName(folder)==parent && File.Exists(Path.Combine(folder,"portable.flag")) &&
+              !Directory.Exists(Path.Combine(folder,"Data")) && !File.Exists(Path.Combine(folder,"unlisted.txt")),
+              "new portable folder without any existing account data");
+        var rows = File.ReadAllLines(Path.Combine(folder,@"inventory\files.sha256"));
+        foreach (var row in rows) {
+            using (var stream = File.OpenRead(Path.Combine(folder,row.Substring(66))))
+            using (var hash = SHA256.Create())
+                if (Package.Hex(hash.ComputeHash(stream))!=row.Substring(0,64)) throw new InvalidDataException(row);
+        }
+        Check(rows.Any(row => row.EndsWith("  portable.flag")),"portable file checksums");
+        string second = Export.Make(source,parent,delegate {},true);
+        Check(second != folder && Directory.Exists(folder) && Directory.Exists(second),"portable collision");
+        // Prepare() builds launch settings without running a fake executable.
+        var launcher = Assembly.Load(File.ReadAllBytes(Path.Combine(folder,Package.Launcher)));
+        var prepare = launcher.GetType("Launch").GetMethod("Prepare",BindingFlags.NonPublic|BindingFlags.Static);
+        string moved = Path.Combine(parent,"moved location");
+        foreach (var dir in new[] {folder,moved}) {
+            if (dir == moved) Directory.Move(folder,moved);
+            foreach (bool cli in new[] {false,true}) {
+                var start = (ProcessStartInfo)prepare.Invoke(null,new object[] {dir,cli});
+                Check(start.FileName.StartsWith(dir+"\\",StringComparison.OrdinalIgnoreCase) &&
+                    start.EnvironmentVariables["CODEX_HOME"]==Path.Combine(dir,@"Data\CodexHome") &&
+                    (cli || start.EnvironmentVariables["CODEX_ELECTRON_USER_DATA_PATH"]==Path.Combine(dir,@"Data\Desktop")),
+                    (cli?"CLI":"Desktop")+" uses portable paths "+(dir==moved?"after move":"before move"));
+            }
+        }
+        try {
+            Export.Make(source,parent,delegate(int n,string message) {
+                if (n>=990) throw new OperationCanceledException();
+            },true);
+            throw new Exception("Portable cancellation was ignored");
+        } catch (OperationCanceledException) {}
+        Check(Directory.GetFileSystemEntries(parent).Length==2,"portable cancellation cleanup");
+    }
+    static void CustomInstall(string exe,string root) {
+        string path = Path.Combine(root,"自定义 安装");
+        string option = "--install-dir \""+path+"\"";
+        Directory.CreateDirectory(path);
+        Check(Run(exe,option)==0 && File.Exists(Path.Combine(path,Package.Launcher)) &&
+              !File.Exists(Path.Combine(path,"portable.flag")),"install into an existing empty directory");
+        Check(Run(exe,option)==0,"reuse the same verified custom installation");
+        File.WriteAllText(Path.Combine(path,"desktop.txt"),"changed");
+        Check(Run(exe,option)!=0 && File.ReadAllText(Path.Combine(path,"desktop.txt"))=="changed",
+              "reject changes to installed files");
+        string other = Path.Combine(root,"new","Codex");
+        Check(Run(exe,"--install-dir \""+other+"\"")==0 && File.Exists(Path.Combine(other,Package.Launcher)),
+              "custom nested path");
+        string occupied = Path.Combine(root,"occupied");
+        Directory.CreateDirectory(occupied);
+        string keep = Path.Combine(occupied,"existing");
+        File.WriteAllText(keep,"keep");
+        Check(Run(exe,"--install-dir \""+occupied+"\"")!=0 && File.ReadAllText(keep)=="keep" &&
+              Directory.GetFileSystemEntries(occupied).Length==1,"no overwrite in an occupied folder");
+    }
     static void Test(string root) {
         FakeApp(root);
         var source = new SourceInfo { AppRoot=root, AppVersion="1.2.3.4", GuiExe="Codex.exe", MinimumBuild=17763 };
@@ -50,6 +108,8 @@ internal static class Smoke {
         Check(first != second && File.Exists(first),"same-name collision");
         Check(File.ReadAllBytes(first).SequenceEqual(File.ReadAllBytes(second)),"repeatable export across languages");
         Check(Run(first,"--verify")==0,"installer checksum");
+        Portable(source,root);
+        CustomInstall(first,root);
         string target = Path.Combine(root,"中文 path");
         string extract = "--extract \"" + target + "\"";
         Check(Run(first,extract)==0 && File.Exists(Path.Combine(target,Package.Launcher)),"Unicode extraction");
@@ -72,6 +132,11 @@ internal static class Smoke {
             Export.Make(source,root,delegate {});
             throw new Exception("Damaged source accepted");
         } catch (InvalidDataException) {}
+        try {
+            Export.Make(source,root,delegate {},true);
+            throw new Exception("Damaged portable source accepted");
+        } catch (InvalidDataException) {}
+        Check(!Directory.GetDirectories(root,".cx-*").Any(),"damaged portable source cleanup");
         Check(!Directory.GetFiles(root,"*.partial").Any(),"cancelled and damaged exports leave no partial package");
     }
     static int Main() {

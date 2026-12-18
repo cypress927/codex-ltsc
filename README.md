@@ -1,22 +1,37 @@
 # Codex LTSC Migration
 
-[简体中文](README.zh-CN.md) · [Download v1.0.0](https://github.com/cypress927/codex-ltsc/releases/tag/v1.0.0)
+[简体中文](README.zh-CN.md) · [Download v1.1.0](https://github.com/cypress927/codex-ltsc/releases/tag/v1.1.0)
 
-Create a single Win32 installer for an older Windows PC from an existing Microsoft Store installation of Codex. The destination PC can install the app for the current user without Microsoft Store, winget, MSIX registration or administrator privileges.
+Export Codex from a PC with a Microsoft Store installation. Choose a **portable folder** or a **single Win32 installer** with a customizable destination. Neither requires Microsoft Store, winget, MSIX registration or administrator privileges on the destination PC when using a writable folder.
 
-**Unofficial, unsigned and x64 only.** The download contains the migration tool. You supply the installed app. Keep the generated installer private and out of source control.
+**Unofficial, unsigned and x64 only.** The download contains the migration tool. You supply the installed app. Keep your exports private and out of source control.
 
 <img src="docs/export-en.png" width="580" alt="English exporter showing app and runtime versions, target compatibility and save folder">
 
 ## Move Codex to another PC
 
 1. **On the source PC**, download `CodexMigration.exe` and `SHA256SUMS.txt`. Compare `(Get-FileHash .\CodexMigration.exe -Algorithm SHA256).Hash` in PowerShell with the published checksum.
-2. Run `CodexMigration.exe` as the user who installed Codex. The interface follows the Windows display language and lets you switch between English and Simplified Chinese. Check the detected version, choose an output folder and export.
-3. **Copy `Codex-Transfer-<version>-x64.exe` to the destination PC.** If the name already exists, the exporter adds a number. Double-click this file and sign in with your own account. Internet access is required to use the service.
+2. Open `CodexMigration.exe` as the user who installed Codex. Confirm the detected version. You can switch between English and Simplified Chinese.
+3. Choose a format and a save location. The exporter adds a number to existing names. Copy the output to the older PC, launch it as described below and sign in online.
+
+| Format | What to copy | On the destination PC |
+| --- | --- | --- |
+| Portable folder | The entire `Codex-Portable-<version>-x64` folder | Put it in a writable location and double-click `Start Codex.exe`. |
+| Installer | `Codex-Transfer-<version>-x64.exe` | Open the installer, choose a new or empty folder and select **Install and launch**. |
 
 The exporter checks the installed program files against their package block maps and includes the latest compatible registered Codex Primary Runtime when available. It leaves credentials, settings, chat history and projects on the source PC.
 
-Use the **Codex Win32** desktop shortcut to reopen the app. If shortcut creation is unavailable, open `Start Codex.exe` under `%LOCALAPPDATA%\CodexWin32\<version>-<hash>`. Setup preserves existing runtime caches. To update, export again after updating Codex on the source PC. To remove a copy, close it and delete its version folder and shortcut.
+### Portable folder
+
+Keep `portable.flag`, the launcher, the app and bundled tools together. The launcher sets `CODEX_HOME` to `Data\CodexHome` for both desktop and CLI. The desktop profile goes in `Data\Desktop`. **Keep Data private after signing in.** Windows credentials and caches can still be machine-specific. Quit Codex before moving the whole folder. You may need to sign in again. The launcher creates no shortcut.
+
+### Installer
+
+<img src="docs/install-en.png" width="580" alt="Setup with an editable destination and a Restore default button">
+
+Choose the exact folder for the program, for example `D:\Apps\Codex`. Custom installations keep bundled tools in the local `runtime` subfolder. **Restore default** selects `%LOCALAPPDATA%\CodexWin32\<version>-<hash>` and allows setup to populate an absent user tool cache. Existing caches are preserved. Open **Codex Win32** on the desktop or run `Start Codex.exe` in the installation folder. Setup refuses unrelated nonempty folders and verifies a matching installation before reuse.
+
+To update, export again after updating the source PC. Install a different build into a new folder. Before removing a copy, quit Codex and back up any personal data you need.
 
 ## Compatibility
 
@@ -34,8 +49,12 @@ Store updates and shell integrations may be unavailable. [OpenAI's Windows sandb
 | --- | --- | --- |
 | `CodexMigration.exe` | `--probe` | Show detected packages without exporting |
 | `CodexMigration.exe` | `--export "<folder>"` | Write a transfer installer |
+| `CodexMigration.exe` | `--portable "<parent folder>"` | Create a new versioned portable folder inside the chosen parent |
 | Generated installer | `--verify` | Check the embedded archive without installing |
+| Generated installer | `--install-dir "<folder>"` | Install directly into this folder without creating a shortcut or launching |
 | Generated installer | `--extract "<new folder>"` | Extract without launching or creating a shortcut |
+
+Use `--portable` for a folder with its own profile. The legacy `--extract` option requires a nonexistent path and retains the installed profile behavior.
 
 Pass `--en` or `--zh` first to override the exporter or installer's language. These are GUI executables. In PowerShell, wait for completion and check the exit code. Zero means success.
 

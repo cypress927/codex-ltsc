@@ -7,7 +7,7 @@ using System.Text;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Migration Launcher (Unofficial) / Codex 迁移版启动器（非官方）")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 internal static class Launch
 {
@@ -38,13 +38,34 @@ internal static class Launch
         return gui;
     }
 
-    private static void AddTools(ProcessStartInfo start, string root, string resources, string home)
+    private static string PortableFolder(string root, string name)
+    {
+        string folder = Path.Combine(root, "Data", name);
+        try {
+            Directory.CreateDirectory(folder);
+            // Directory.CreateDirectory also succeeds for an existing read-only directory.
+            string probe = Path.Combine(folder, ".write-" + Guid.NewGuid().ToString("N"));
+            using (var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write,
+                                             FileShare.None, 4096, FileOptions.DeleteOnClose))
+                file.WriteByte(0);
+        } catch (Exception error) {
+            if (!(error is IOException || error is UnauthorizedAccessException ||
+                  error is System.Security.SecurityException)) throw;
+            throw new IOException(L.T(
+                "无法写入便携版数据目录。请确认磁盘空间充足，并将整个便携文件夹移到可写位置后重试。",
+                "Cannot write portable data. Check free space and move the entire portable folder to a writable location.") +
+                "\r\n" + folder + "\r\n" + error.Message, error);
+        }
+        return folder;
+    }
+
+    private static void AddTools(ProcessStartInfo start, string root, string resources, string home, bool portable)
     {
         var env = start.EnvironmentVariables;
         var paths = new List<string>();
         if (!resources.Contains(";")) paths.Add(resources);
         string deps = Path.Combine(root, @"runtime\dependencies");
-        if (!Directory.Exists(deps) && !String.IsNullOrEmpty(home))
+        if (!portable && !Directory.Exists(deps) && !String.IsNullOrEmpty(home))
             deps = Path.Combine(home, @".cache\codex-runtimes\codex-primary-runtime\dependencies");
         if (Directory.Exists(deps)) {
             string pwsh = Path.Combine(deps, @"native\powershell\pwsh.exe");
@@ -62,12 +83,26 @@ internal static class Launch
                 }
             }
         }
-        if (!String.IsNullOrEmpty(env["PATH"])) paths.Add(env["PATH"]);
+        if (!String.IsNullOrEmpty(env["PATH"])) {
+            if (!portable) paths.Add(env["PATH"]);
+            else {
+                // Another installation may have added its own runtime to this process's PATH.
+                foreach (string item in env["PATH"].Split(';')) {
+                    string path = item.Trim().Trim('"').Replace('/', '\\');
+                    if (path.IndexOf(@"\.cache\codex-runtimes\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        path.IndexOf(@"\WindowsApps\OpenAI.Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        path.IndexOf(@"\CodexWin32\", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    if (path.Length > 0) paths.Add(item);
+                }
+            }
+        }
         env["PATH"] = String.Join(";", paths);
     }
 
-    private static ProcessStartInfo Prepare(string root, bool cli)
+    internal static ProcessStartInfo Prepare(string root, bool cli)
     {
+        root = Path.GetFullPath(root);
+        bool portable = File.Exists(Path.Combine(root, "portable.flag"));
         string app = Path.Combine(root, "app");
         string resources = Path.Combine(app, "resources");
         string backend = RequireFile(resources, "codex.exe");
@@ -75,9 +110,20 @@ internal static class Launch
         var start = new ProcessStartInfo(cli ? backend : Desktop(root, app, resources));
         start.UseShellExecute = false;
         start.WorkingDirectory = cli ? home : app;
-        AddTools(start, root, resources, home);
+        var env = start.EnvironmentVariables;
+        if (portable) {
+            // Recompute on every launch so the folder can move between drives.
+            env["CODEX_HOME"] = PortableFolder(root, "CodexHome");
+            env.Remove("CODEX_SQLITE_HOME");
+            env.Remove("CODEX_CLI_PATH");
+            env.Remove("CODEX_APP_SERVER_USE_LOCAL_DAEMON");
+            env.Remove("CODEX_APP_RUNTIME_GIT_PATH");
+            env.Remove("CODEX_POWERSHELL_PATH");
+            env.Remove("CODEX_ELECTRON_USER_DATA_PATH");
+            if (!cli) env["CODEX_ELECTRON_USER_DATA_PATH"] = PortableFolder(root, "Desktop");
+        }
+        AddTools(start, root, resources, home, portable);
         if (!cli) {
-            var env = start.EnvironmentVariables;
             // Let the desktop resolve its own backend even when started from another installation.
             env.Remove("CODEX_CLI_PATH");
             env.Remove("ELECTRON_RUN_AS_NODE");

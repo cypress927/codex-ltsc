@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,7 +18,6 @@ internal static class Collector
     const string AppVC = "app/VCRUNTIME140.dll";
     const string SwiftVC = "app/resources/cua_node/bin/node_modules/@oai/sky/bin/windows/swift/x64/VCRUNTIME140.dll";
     const string NodeVC = "runtime/dependencies/node/bin/vcruntime140.dll";
-    static readonly DateTimeOffset Stamp = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
     static readonly char[] Invalid = Path.GetInvalidFileNameChars();
     static readonly byte[] Empty = new byte[0];
 
@@ -174,7 +172,9 @@ internal static class Collector
             "File verification failed. Wait for any app update to finish and retry.\r\n") + file.Name);
     }
 
-    public static void Write(SourceInfo source, ZipArchive archive, StringBuilder inventory, Action<int, string> report)
+    // The factory receives a validated, slash-separated relative path. We dispose each
+    // stream before opening the next, so the same loop can fill a ZIP or a folder.
+    internal static void Write(SourceInfo source, Func<string, Stream> create, StringBuilder inventory, Action<int, string> report)
     {
         var files = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
         report(0, L.T("正在读取应用校验清单…", "Reading the app block map…"));
@@ -197,11 +197,9 @@ internal static class Collector
             for (int index = 0; index < names.Count; index++)
             {
                 Item item = files[names[index]];
-                var entry = archive.CreateEntry(item.Name, CompressionLevel.Fastest);
-                entry.LastWriteTime = Stamp;
                 wholeHash.Initialize();
                 using (var src = Open(item.Source))
-                using (var dst = entry.Open())
+                using (var dst = create(item.Name))
                 {
                     if (src.Length != item.Size) throw Mismatch(item);
                     long remaining = item.Size;
@@ -236,8 +234,8 @@ internal static class Collector
                         if (timer.ElapsedMilliseconds >= 100)
                         {
                             string stage = item.Name.StartsWith("runtime/", StringComparison.Ordinal)
-                                ? L.T("正在校验并打包运行环境", "Verifying and packing the runtime")
-                                : L.T("正在校验并打包应用", "Verifying and packing the app");
+                                ? L.T("正在校验并导出运行环境", "Verifying and exporting the runtime")
+                                : L.T("正在校验并导出应用", "Verifying and exporting the app");
                             report((int)(999.0 * done / total), stage + " (" + (index + 1) + "/" + names.Count + ")");
                             timer.Restart();
                         }
@@ -252,6 +250,6 @@ internal static class Collector
                 }
             }
         }
-        report(1000, String.Format(L.T("已完成校验和打包，共 {0} 个文件。", "Verified and packed {0} files."), names.Count));
+        report(1000, String.Format(L.T("已完成校验和导出，共 {0} 个文件。", "Verified and exported {0} files."), names.Count));
     }
 }
